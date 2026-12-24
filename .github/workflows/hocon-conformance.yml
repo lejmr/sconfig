@@ -1,0 +1,50 @@
+name: HOCON conformance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    runs-on: ubuntu-24.04
+    outputs:
+      badge: ${{ steps.badge.outputs.json }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: VirtusLab/scala-cli-setup@v1
+      - run: mkdir -p target
+      - run: >-
+          scala-cli --power package --server=false -S 2.13.18 -O -Xsource:3 --assembly --preamble=false -f -o target/hocon.jar
+          sconfig/shared/src/main/scala sconfig/shared/src/main/scala-2 sconfig/jvm-native/src/main sconfig/jvm/src/main ci/HoconJson.scala
+      - uses: lejmr/zig-hocon/conformance@f995d77eec54938758f6ca2b82382466864993ed # conformance-v0.9.0
+        with:
+          command: java -XX:TieredStopAtLevel=1 -cp target/hocon.jar HoconJson
+          implementation: sconfig
+          mode: both
+          java-version: main
+          min-percent: 0
+          badge: hocon.json
+          badge-label: HOCON suite {version}
+      - id: badge
+        run: echo "json=$(cat hocon.json)" >> "$GITHUB_OUTPUT"
+
+  badge:
+    if: github.event_name == 'push'
+    needs: conformance
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - run: |
+          git init -q -b hocon-badge
+          printf '%s\n' "$BADGE" > hocon.json
+          git add hocon.json
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -qm 'HOCON conformance badge'
+          git push -qf "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" hocon-badge
+        env:
+          BADGE: ${{ needs.conformance.outputs.badge }}
+          TOKEN: ${{ github.token }}
